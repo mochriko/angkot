@@ -1,0 +1,1368 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Angkot Rush 3D - Kejar Setoran!</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            background-color: #1e293b;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        h1, h2, .font-display {
+            font-family: 'Fredoka', sans-serif;
+        }
+        #game-canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            cursor: grab;
+        }
+        #game-canvas:active {
+            cursor: grabbing;
+        }
+        /* Floating text animation for passenger shoutouts & fare collection */
+        @keyframes floatUpFade {
+            0% { transform: translate(-50%, 0) scale(0.8); opacity: 0; }
+            20% { transform: translate(-50%, -15px) scale(1.1); opacity: 1; }
+            80% { transform: translate(-50%, -45px) scale(1); opacity: 1; }
+            100% { transform: translate(-50%, -65px) scale(0.9); opacity: 0; }
+        }
+        .floating-callout {
+            position: absolute;
+            pointer-events: none;
+            animation: floatUpFade 1.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+            z-index: 30;
+            white-space: nowrap;
+        }
+        /* Glassmorphism HUD */
+        .hud-panel {
+            background: rgba(15, 23, 42, 0.78);
+            backdrop-filter: blur(8px);
+            border: 2px solid rgba(255, 255, 255, 0.15);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+        }
+        /* Custom button bounce */
+        .btn-arcade {
+            transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1);
+            box-shadow: 0 5px 0 rgba(0,0,0,0.35);
+        }
+        .btn-arcade:active {
+            transform: translateY(4px);
+            box-shadow: 0 1px 0 rgba(0,0,0,0.35);
+        }
+    </style>
+</head>
+<body class="relative w-screen h-screen overflow-hidden text-white">
+
+    <!-- 3D Canvas Container -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Floating Callouts Layer (Passenger shouts, +Rp 5.000, etc) -->
+    <div id="callouts-container" class="absolute inset-0 pointer-events-none overflow-hidden"></div>
+
+    <!-- TOP HUD: Money, Target, Fuel, Day -->
+    <div id="hud-top" class="hidden absolute top-0 left-0 right-0 p-3 md:p-5 flex flex-wrap justify-between items-start gap-2 z-20 pointer-events-none">
+        
+        <!-- Left: Setoran & Target -->
+        <div class="hud-panel rounded-2xl p-3 md:px-5 md:py-3 flex flex-col gap-1 min-w-[210px] md:min-w-[260px]">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1">
+                    <span>📅</span> HARI KE-<span id="hud-day">1</span> (<span id="hud-route">Cicaheum - Ciroyom</span>)
+                </span>
+            </div>
+            <div class="flex items-baseline justify-between gap-3">
+                <div>
+                    <div class="text-[11px] text-slate-300">Dompet Setoran</div>
+                    <div id="hud-money" class="text-xl md:text-2xl font-display font-bold text-emerald-400">Rp 0</div>
+                </div>
+                <div class="text-right">
+                    <div class="text-[11px] text-slate-300">Target Harian</div>
+                    <div id="hud-target" class="text-sm md:text-base font-bold text-amber-300">Rp 50.000</div>
+                </div>
+            </div>
+            <!-- Progress bar towards daily target -->
+            <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden mt-1 border border-slate-700">
+                <div id="hud-target-bar" class="h-full bg-gradient-to-r from-emerald-500 to-lime-400 transition-all duration-300" style="width: 0%"></div>
+            </div>
+        </div>
+
+        <!-- Center: Passenger Capacity & Combo -->
+        <div class="hud-panel rounded-2xl p-3 px-4 flex items-center gap-4">
+            <div class="text-center">
+                <div class="text-[11px] text-slate-300 font-semibold">Penumpang</div>
+                <div class="flex items-center justify-center gap-1 mt-0.5">
+                    <span class="text-lg">🧍</span>
+                    <span id="hud-passengers" class="font-display text-lg md:text-xl font-bold text-sky-300">0/8</span>
+                </div>
+            </div>
+            <div class="h-8 w-[1px] bg-slate-700"></div>
+            <div class="text-center">
+                <div class="text-[11px] text-slate-300 font-semibold">Skor</div>
+                <div id="hud-score" class="font-display text-lg md:text-xl font-bold text-white">0</div>
+            </div>
+        </div>
+
+        <!-- Right: Bensin (Fuel) & Sound Toggle -->
+        <div class="hud-panel rounded-2xl p-3 md:px-4 flex flex-col gap-1.5 min-w-[160px] md:min-w-[200px] pointer-events-auto">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-rose-400 flex items-center gap-1">⛽ BENSIN</span>
+                <button id="btn-sound" class="text-xs bg-slate-800 hover:bg-slate-700 px-2 py-0.5 rounded-lg border border-slate-600 transition">
+                    🔊 ON
+                </button>
+            </div>
+            <div class="w-full h-3.5 bg-slate-800 rounded-full overflow-hidden border border-slate-700 p-0.5">
+                <div id="hud-fuel-bar" class="h-full rounded-full bg-gradient-to-r from-red-500 via-amber-400 to-emerald-400 transition-all duration-150" style="width: 100%"></div>
+            </div>
+            <div class="flex justify-between items-center text-[10px] text-slate-400">
+                <span>Ambil Jerigen / SPBU</span>
+                <span id="hud-speed">45 km/j</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- BOTTOM CONTROLS (Mobile Touch & Desktop Hint) -->
+    <div id="hud-controls" class="hidden absolute bottom-4 left-0 right-0 px-4 flex justify-between items-end z-20 pointer-events-none">
+        <!-- Left/Right Touch Buttons -->
+        <div class="flex gap-3 pointer-events-auto md:opacity-75 hover:opacity-100 transition">
+            <button id="btn-left" class="btn-arcade w-16 h-16 md:w-14 md:h-14 rounded-2xl bg-slate-800/90 border-2 border-slate-600 flex items-center justify-center text-2xl active:bg-amber-500">
+                ⬅️
+            </button>
+            <button id="btn-right" class="btn-arcade w-16 h-16 md:w-14 md:h-14 rounded-2xl bg-slate-800/90 border-2 border-slate-600 flex items-center justify-center text-2xl active:bg-amber-500">
+                ➡️
+            </button>
+        </div>
+
+        <!-- Center Desktop Hint -->
+        <div class="hidden md:flex hud-panel px-4 py-2 rounded-full text-xs text-slate-300 gap-3 items-center">
+            <span><kbd class="bg-slate-700 px-1.5 py-0.5 rounded text-white font-bold">A / ◀</kbd> Kiri</span>
+            <span><kbd class="bg-slate-700 px-1.5 py-0.5 rounded text-white font-bold">D / ▶</kbd> Kanan</span>
+            <span><kbd class="bg-slate-700 px-1.5 py-0.5 rounded text-white font-bold">W / ▲</kbd> Ngebut</span>
+            <span><kbd class="bg-slate-700 px-1.5 py-0.5 rounded text-white font-bold">SPASI</kbd> Klakson Telolets</span>
+            <span class="text-amber-300">🖱️ Drag layar: Putar Kamera</span>
+        </div>
+
+        <!-- Horn & Boost Touch Buttons -->
+        <div class="flex gap-3 pointer-events-auto md:opacity-75 hover:opacity-100 transition">
+            <button id="btn-horn" class="btn-arcade w-16 h-16 md:w-14 md:h-14 rounded-2xl bg-amber-500/90 border-2 border-amber-300 flex items-center justify-center text-2xl text-slate-950 font-bold">
+                📯
+            </button>
+            <button id="btn-boost" class="btn-arcade w-16 h-16 md:w-14 md:h-14 rounded-2xl bg-emerald-600/90 border-2 border-emerald-300 flex items-center justify-center text-2xl">
+                🔥
+            </button>
+        </div>
+    </div>
+
+    <!-- START SCREEN MODAL -->
+    <div id="screen-start" class="absolute inset-0 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 z-40">
+        <div class="max-w-lg w-full bg-gradient-to-b from-slate-900 to-slate-800 border-2 border-amber-400/50 rounded-3xl p-6 md:p-8 text-center shadow-2xl">
+            <div class="inline-block bg-amber-400 text-slate-950 font-extrabold text-xs px-3 py-1 rounded-full uppercase tracking-wider mb-3">
+                🚐 Simulator Kejar Setoran 3D
+            </div>
+            <h1 class="text-4xl md:text-5xl font-display font-bold text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-amber-300 to-orange-400 mb-2">
+                ANGKOT RUSH 3D
+            </h1>
+            <p class="text-slate-300 text-sm md:text-base mb-5">
+                Tarik penumpang di tengah kemacetan kota yang kacau! Hindari ojol nyalip, becak santai, gerobak PKL, dan lubang jalanan demi mengejar target setoran harian!
+            </p>
+
+            <!-- Livery / Angkot Color Selector -->
+            <div class="bg-slate-950/60 rounded-2xl p-4 mb-6 border border-slate-700/80">
+                <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2.5">Pilih Trayek & Warna Angkot</div>
+                <div class="grid grid-cols-3 gap-2.5" id="livery-selector">
+                    <button data-color="#10b981" data-stripe="#facc15" data-route="Cicaheum - Ciroyom" class="livery-btn ring-2 ring-amber-400 bg-slate-800 p-2.5 rounded-xl flex flex-col items-center gap-1 transition">
+                        <span class="w-8 h-4 rounded bg-emerald-500 border-b-4 border-yellow-400 block"></span>
+                        <span class="text-xs font-bold text-white">Hijau Bandung</span>
+                    </button>
+                    <button data-color="#0284c7" data-stripe="#ffffff" data-route="Kalideres - Grogol" class="livery-btn bg-slate-800/60 hover:bg-slate-800 p-2.5 rounded-xl flex flex-col items-center gap-1 transition">
+                        <span class="w-8 h-4 rounded bg-sky-600 border-b-4 border-white block"></span>
+                        <span class="text-xs font-bold text-slate-200">Biru Mikrolet</span>
+                    </button>
+                    <button data-color="#ea580c" data-stripe="#1e293b" data-route="Joyoboyo - Bratang" class="livery-btn bg-slate-800/60 hover:bg-slate-800 p-2.5 rounded-xl flex flex-col items-center gap-1 transition">
+                        <span class="w-8 h-4 rounded bg-orange-600 border-b-4 border-slate-900 block"></span>
+                        <span class="text-xs font-bold text-slate-200">Oranye Bemo</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Legend -->
+            <div class="grid grid-cols-2 gap-2 text-left text-xs text-slate-300 bg-slate-900/90 p-3.5 rounded-2xl mb-6 border border-slate-700/60">
+                <div class="flex items-center gap-2"><span class="text-base">🙋‍♂️</span> Jemput Penumpang (+Ongkos)</div>
+                <div class="flex items-center gap-2"><span class="text-base">⛽</span> Jerigen Bensin (+Isi BBM)</div>
+                <div class="flex items-center gap-2"><span class="text-base">🛵</span> Hindari Ojol & Becak</div>
+                <div class="flex items-center gap-2"><span class="text-base">🕳️</span> Awas Lubang & Gerobak PKL</div>
+            </div>
+
+            <button id="btn-start" class="btn-arcade w-full py-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-display font-bold text-xl tracking-wide cursor-pointer">
+                GAS NARIK SEKARANG! 🚐💨
+            </button>
+        </div>
+    </div>
+
+    <!-- DAY COMPLETE (PITSTOP / BAYAR BENSIN) MODAL -->
+    <div id="screen-day-complete" class="hidden absolute inset-0 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 z-40">
+        <div class="max-w-md w-full bg-slate-900 border-2 border-emerald-400 rounded-3xl p-6 md:p-8 text-center shadow-2xl">
+            <div class="text-5xl mb-2">🎉</div>
+            <h2 class="text-3xl font-display font-bold text-emerald-400 mb-1">SETORAN HARI KE-<span id="dc-day">1</span> TEMBUS!</h2>
+            <p class="text-slate-300 text-sm mb-5">Mantap Bang! Target harian tercapai, saatnya hitung pendapatan bersih sebelum lanjut narik besok.</p>
+            
+            <div class="bg-slate-950/80 rounded-2xl p-4 mb-6 space-y-2.5 text-sm border border-slate-800">
+                <div class="flex justify-between">
+                    <span class="text-slate-400">Pendapatan Kotor:</span>
+                    <span id="dc-gross" class="font-bold text-emerald-400">Rp 55.000</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-400">Biaya Isi Full Bensin (Pertalite):</span>
+                    <span id="dc-fuel-cost" class="font-bold text-rose-400">- Rp 15.000</span>
+                </div>
+                <div class="border-t border-slate-800 pt-2 flex justify-between text-base">
+                    <span class="font-bold text-white">Tabungan Bersih:</span>
+                    <span id="dc-net" class="font-display font-bold text-amber-300">Rp 40.000</span>
+                </div>
+            </div>
+
+            <button id="btn-next-day" class="btn-arcade w-full py-3.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-lg cursor-pointer">
+                LANJUT HARI KE-<span id="dc-next-day">2</span> (LEBIH RAME!) ➡️
+            </button>
+        </div>
+    </div>
+
+    <!-- GAME OVER MODAL -->
+    <div id="screen-gameover" class="hidden absolute inset-0 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 z-40">
+        <div class="max-w-md w-full bg-slate-900 border-2 border-rose-500 rounded-3xl p-6 md:p-8 text-center shadow-2xl">
+            <div id="go-icon" class="text-5xl mb-2">💥</div>
+            <h2 id="go-title" class="text-3xl font-display font-bold text-rose-400 mb-1">ANGKOT MOGOK!</h2>
+            <p id="go-reason" class="text-slate-300 text-sm mb-5">Waduh, nabrak gerobak bakso sampai penyok!</p>
+            
+            <div class="bg-slate-950/80 rounded-2xl p-4 mb-6 space-y-2 text-sm border border-slate-800">
+                <div class="flex justify-between">
+                    <span class="text-slate-400">Bertahan Sampai:</span>
+                    <span class="font-bold text-white">Hari Ke-<span id="go-day">1</span></span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-400">Total Setoran Terkumpul:</span>
+                    <span id="go-money" class="font-bold text-emerald-400">Rp 25.000</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-400">Skor Akhir:</span>
+                    <span id="go-score" class="font-display font-bold text-amber-300 text-lg">1.250</span>
+                </div>
+                <div class="flex justify-between pt-2 border-t border-slate-800">
+                    <span class="text-slate-400">Skor Tertinggi (Rekor):</span>
+                    <span id="go-highscore" class="font-bold text-sky-400">1.250</span>
+                </div>
+            </div>
+
+            <button id="btn-restart" class="btn-arcade w-full py-3.5 rounded-2xl bg-gradient-to-r from-rose-500 to-orange-500 hover:from-rose-400 hover:to-orange-400 text-white font-display font-bold text-lg cursor-pointer">
+                NARIK LAGI DARI AWAL 🔄
+            </button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * ANGKOT RUSH 3D - KEJAR SETORAN!
+         * Game 3D Hiperlokal Indonesia dengan Three.js & Web Audio API
+         * ============================================================================
+         */
+
+        // --- 1. AUDIO SYNTHESIZER (Efek Suara Klakson, Koin, Tabrakan tanpa URL eksternal) ---
+        class SoundFX {
+            constructor() {
+                this.ctx = null;
+                this.enabled = true;
+            }
+            init() {
+                if (!this.ctx) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    this.ctx = new AudioContext();
+                }
+                if (this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+            playHorn() {
+                if (!this.enabled) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                // Klakson khas angkot (dual-tone)
+                [380, 475].forEach(freq => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(freq, now);
+                    osc.frequency.exponentialRampToValueAtTime(freq * 0.96, now + 0.28);
+                    
+                    gain.gain.setValueAtTime(0.12, now);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+                    
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.3);
+                });
+            }
+            playCoin() {
+                if (!this.enabled) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(880, now);
+                osc.frequency.setValueAtTime(1318.5, now + 0.08);
+                
+                gain.gain.setValueAtTime(0.15, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+                
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.3);
+            }
+            playFuel() {
+                if (!this.enabled) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(300, now);
+                osc.frequency.linearRampToValueAtTime(650, now + 0.25);
+                
+                gain.gain.setValueAtTime(0.18, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+                
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.28);
+            }
+            playBump() {
+                if (!this.enabled) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(130, now);
+                osc.frequency.exponentialRampToValueAtTime(40, now + 0.25);
+                
+                gain.gain.setValueAtTime(0.25, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+                
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.25);
+            }
+            playCrash() {
+                if (!this.enabled) return;
+                this.init();
+                const now = this.ctx.currentTime;
+                const bufferSize = this.ctx.sampleRate * 0.45;
+                const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+                const data = buffer.getChannelData(0);
+                for (let i = 0; i < bufferSize; i++) {
+                    data[i] = Math.random() * 2 - 1;
+                }
+                const noise = this.ctx.createBufferSource();
+                noise.buffer = buffer;
+
+                const filter = this.ctx.createBiquadFilter();
+                filter.type = 'lowpass';
+                filter.frequency.setValueAtTime(600, now);
+                filter.frequency.linearRampToValueAtTime(80, now + 0.45);
+
+                const gain = this.ctx.createGain();
+                gain.gain.setValueAtTime(0.35, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+
+                noise.connect(filter);
+                filter.connect(gain);
+                gain.connect(this.ctx.destination);
+                noise.start(now);
+            }
+        }
+        const sfx = new SoundFX();
+
+        // --- 2. DATA HIPERLOKAL INDONESIA ---
+        const DESTINATIONS = [
+            "Kiri Bang! Pasar!",
+            "Dago Atas Bang!",
+            "Turun Pertigaan!",
+            "Stasiun Hall!",
+            "Alun-Alun Bang!",
+            "Gaspol Terminal!",
+            "Kiri depan Indomaret!",
+            "Kampus Unpad Bang!"
+        ];
+
+        const PKL_TYPES = [
+            { label: "BAKSO MALANG", color: 0x0284c7, roof: 0x38bdf8 },
+            { label: "MIE AYAM", color: 0x16a34a, roof: 0xfacc15 },
+            { label: "SATE MADURA", color: 0xdc2626, roof: 0xffffff },
+            { label: "ES DOGER", color: 0xdb2777, roof: 0xf472b6 }
+        ];
+
+        // --- 3. GAME STATE & CONFIGURATION ---
+        const LANES = [-3.6, 0, 3.6]; // 3 Jalur Utama
+        const SIDEWALK_LEFT = -6.3;
+        const SIDEWALK_RIGHT = 6.3;
+
+        let state = {
+            status: 'MENU', // MENU, PLAYING, DAY_COMPLETE, GAMEOVER
+            day: 1,
+            money: 0,
+            dailyEarned: 0,
+            dailyTarget: 40000,
+            fuel: 100,
+            passengers: 0,
+            maxPassengers: 8,
+            score: 0,
+            highScore: parseInt(localStorage.getItem('angkot_highscore') || '0'),
+            currentLane: 1, // 0: Kiri, 1: Tengah, 2: Kanan
+            targetX: 0,
+            baseSpeed: 28,
+            currentSpeed: 28,
+            isBoosting: false,
+            shakeTime: 0,
+            angkotColor: '#10b981',
+            angkotStripe: '#facc15',
+            routeName: 'Cicaheum - Ciroyom'
+        };
+
+        // --- 4. THREE.JS SCENE SETUP ---
+        let scene, camera, renderer;
+        let angkotGroup, angkotBodyMat, angkotStripeMat;
+        let wheels = [];
+        let roadLines = [];
+        let buildings = [];
+        let entities = []; // Obstacles, Passengers, Fuel
+        let spawnTimer = 0;
+        let dropoffTimer = 0;
+
+        // Camera Orbit / Drag Controls
+        let isDraggingCamera = false;
+        let prevMouseX = 0;
+        let prevMouseY = 0;
+        let camAngleOffset = 0;
+        let camHeightOffset = 0;
+
+        function initThree() {
+            const canvas = document.getElementById('game-canvas');
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x7dd3fc); // Langit cerah tropis
+            scene.fog = new THREE.FogExp2(0x7dd3fc, 0.011);
+
+            camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 160);
+            camera.position.set(0, 6.2, 11.5);
+            camera.lookAt(0, 1.2, -8);
+
+            renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+            // Pencahayaan Matahari Tropis
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.65);
+            scene.add(ambientLight);
+
+            const dirLight = new THREE.DirectionalLight(0xfffbeb, 0.9);
+            dirLight.position.set(18, 30, 15);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 1024;
+            dirLight.shadow.mapSize.height = 1024;
+            dirLight.shadow.camera.near = 0.5;
+            dirLight.shadow.camera.far = 90;
+            const d = 25;
+            dirLight.shadow.camera.left = -d;
+            dirLight.shadow.camera.right = d;
+            dirLight.shadow.camera.top = d;
+            dirLight.shadow.camera.bottom = -d;
+            scene.add(dirLight);
+
+            buildEnvironment();
+            buildAngkot();
+            setupCameraDrag(canvas);
+        }
+
+        // --- 5. MEMBANGUN LINGKUNGAN JALANAN KOTA & RUKO ---
+        function buildEnvironment() {
+            // Aspal Jalan Utama
+            const roadGeo = new THREE.PlaneGeometry(11.5, 220);
+            const roadMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 });
+            const road = new THREE.Mesh(roadGeo, roadMat);
+            road.rotation.x = -Math.PI / 2;
+            road.position.z = -80;
+            road.receiveShadow = true;
+            scene.add(road);
+
+            // Trotoar Kiri & Kanan (Khas Hitam-Putih Indonesia)
+            const sidewalkGeo = new THREE.BoxGeometry(5, 0.35, 220);
+            const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8 });
+            
+            const leftWalk = new THREE.Mesh(sidewalkGeo, sidewalkMat);
+            leftWalk.position.set(-8.25, 0.17, -80);
+            leftWalk.receiveShadow = true;
+            scene.add(leftWalk);
+
+            const rightWalk = new THREE.Mesh(sidewalkGeo, sidewalkMat);
+            rightWalk.position.set(8.25, 0.17, -80);
+            rightWalk.receiveShadow = true;
+            scene.add(rightWalk);
+
+            // Marka Jalan Putih Putus-putus
+            const lineGeo = new THREE.PlaneGeometry(0.22, 3.5);
+            const lineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+            for (let z = 15; z > -180; z -= 8) {
+                [-1.8, 1.8].forEach(xPos => {
+                    const line = new THREE.Mesh(lineGeo, lineMat);
+                    line.rotation.x = -Math.PI / 2;
+                    line.position.set(xPos, 0.02, z);
+                    scene.add(line);
+                    roadLines.push(line);
+                });
+            }
+
+            // Ruko-Ruko, Warung, & Pohon Peneduh di Sisi Jalan
+            const rukoColors = [0xfef08a, 0xfed7aa, 0xbae6fd, 0xfecdd3, 0xd9f99d, 0xe2e8f0];
+            for (let z = 10; z > -170; z -= 14) {
+                [-1, 1].forEach(side => {
+                    const group = new THREE.Group();
+                    const h = 4.5 + Math.random() * 4.5;
+                    const w = 4.5;
+                    const d = 8 + Math.random() * 3;
+                    
+                    const bGeo = new THREE.BoxGeometry(w, h, d);
+                    const bMat = new THREE.MeshStandardMaterial({
+                        color: rukoColors[Math.floor(Math.random() * rukoColors.length)]
+                    });
+                    const building = new THREE.Mesh(bGeo, bMat);
+                    building.position.y = h / 2;
+                    building.castShadow = true;
+                    building.receiveShadow = true;
+                    group.add(building);
+
+                    // Kanopi / Spanduk Warung di depan ruko
+                    const awningGeo = new THREE.BoxGeometry(1.4, 0.2, d * 0.85);
+                    const awningMat = new THREE.MeshStandardMaterial({
+                        color: Math.random() > 0.5 ? 0xdc2626 : 0x0284c7
+                    });
+                    const awning = new THREE.Mesh(awningGeo, awningMat);
+                    awning.position.set(-side * (w / 2 + 0.5), 2.4, 0);
+                    group.add(awning);
+
+                    // Pohon Peneduh Pinggir Trotoar
+                    if (Math.random() > 0.35) {
+                        const trunk = new THREE.Mesh(
+                            new THREE.CylinderGeometry(0.18, 0.25, 2.2),
+                            new THREE.MeshStandardMaterial({ color: 0x78350f })
+                        );
+                        trunk.position.set(-side * 3.8, 1.1, d * 0.4);
+                        group.add(trunk);
+
+                        const leaves = new THREE.Mesh(
+                            new THREE.DodecahedronGeometry(1.35),
+                            new THREE.MeshStandardMaterial({ color: 0x15803d })
+                        );
+                        leaves.position.set(-side * 3.8, 2.7, d * 0.4);
+                        leaves.castShadow = true;
+                        group.add(leaves);
+                    }
+
+                    group.position.set(side * 10.6, 0, z);
+                    scene.add(group);
+                    buildings.push(group);
+                });
+            }
+        }
+
+        // --- 6. MODEL 3D ANGKOT INDONESIA ---
+        function buildAngkot() {
+            angkotGroup = new THREE.Group();
+
+            angkotBodyMat = new THREE.MeshStandardMaterial({ color: state.angkotColor, roughness: 0.3 });
+            angkotStripeMat = new THREE.MeshStandardMaterial({ color: state.angkotStripe, roughness: 0.4 });
+            const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.1, metalness: 0.5 });
+
+            // Bodi Bawah Angkot
+            const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.85, 4.1), angkotBodyMat);
+            lowerBody.position.y = 0.72;
+            lowerBody.castShadow = true;
+            angkotGroup.add(lowerBody);
+
+            // Garis Livery / Striping Khas Angkot di Tengah
+            const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.24, 4.14), angkotStripeMat);
+            stripe.position.y = 0.92;
+            angkotGroup.add(stripe);
+
+            // Kabin Atas & Kaca
+            const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.78, 3.3), glassMat);
+            cabin.position.set(0, 1.5, -0.2);
+            angkotGroup.add(cabin);
+
+            // Atap Angkot + Rak Barang Atas
+            const roof = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.14, 3.4), angkotBodyMat);
+            roof.position.set(0, 1.92, -0.2);
+            roof.castShadow = true;
+            angkotGroup.add(roof);
+
+            // Papan Trayek di Atas Kaca Depan
+            const signBoard = new THREE.Mesh(
+                new THREE.BoxGeometry(1.2, 0.22, 0.12),
+                new THREE.MeshBasicMaterial({ color: 0xfef08a })
+            );
+            signBoard.position.set(0, 1.82, 1.48);
+            angkotGroup.add(signBoard);
+
+            // Lampu Depan & Belakang
+            const headLightMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+            const tailLightMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+            [-0.68, 0.68].forEach(x => {
+                const hl = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.2, 0.08), headLightMat);
+                hl.position.set(x, 0.75, 2.06);
+                angkotGroup.add(hl);
+
+                const tl = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.22, 0.08), tailLightMat);
+                tl.position.set(x, 0.75, -2.06);
+                angkotGroup.add(tl);
+            });
+
+            // 4 Roda
+            const wheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.28, 16);
+            const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b });
+            const wheelPositions = [
+                [-1.02, 0.38, 1.25], [1.02, 0.38, 1.25],
+                [-1.02, 0.38, -1.25], [1.02, 0.38, -1.25]
+            ];
+            wheelPositions.forEach(pos => {
+                const w = new THREE.Mesh(wheelGeo, wheelMat);
+                w.rotation.z = Math.PI / 2;
+                w.position.set(...pos);
+                angkotGroup.add(w);
+                wheels.push(w);
+            });
+
+            angkotGroup.position.set(0, 0, 2);
+            scene.add(angkotGroup);
+        }
+
+        function updateAngkotLivery() {
+            if (angkotBodyMat && angkotStripeMat) {
+                angkotBodyMat.color.set(state.angkotColor);
+                angkotStripeMat.color.set(state.angkotStripe);
+            }
+        }
+
+        // --- 7. GENERATOR ENTITAS HIPERLOKAL (Ojol, Becak, PKL, Lubang, Penumpang, Bensin) ---
+        function createSignSprite(text, bgColor = '#facc15', textColor = '#0f172a') {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            
+            ctx.fillStyle = bgColor;
+            ctx.beginPath();
+            ctx.roundRect(8, 8, 240, 48, 14);
+            ctx.fill();
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = '#ffffff';
+            ctx.stroke();
+
+            ctx.fillStyle = textColor;
+            ctx.font = 'bold 24px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, 128, 33);
+
+            const tex = new THREE.CanvasTexture(canvas);
+            const mat = new THREE.SpriteMaterial({ map: tex });
+            const sprite = new THREE.Sprite(mat);
+            sprite.scale.set(2.4, 0.6, 1);
+            return sprite;
+        }
+
+        function spawnEntity() {
+            const zSpawn = -115;
+            const rand = Math.random();
+
+            // 1. PENUMPANG MELAMBAI DI PINGGIR JALAN (28%)
+            if (rand < 0.28) {
+                const isLeft = Math.random() > 0.5;
+                const laneIdx = isLeft ? 0 : 2;
+                const group = new THREE.Group();
+
+                // Badan Penumpang
+                const shirtColors = [0xec4899, 0x3b82f6, 0xf97316, 0x8b5cf6, 0xeab308];
+                const body = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.28, 0.32, 1.0, 12),
+                    new THREE.MeshStandardMaterial({ color: shirtColors[Math.floor(Math.random() * shirtColors.length)] })
+                );
+                body.position.y = 0.8;
+                body.castShadow = true;
+                group.add(body);
+
+                // Kepala
+                const head = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.24, 12, 12),
+                    new THREE.MeshStandardMaterial({ color: 0xfdba74 })
+                );
+                head.position.y = 1.5;
+                group.add(head);
+
+                // Tangan Melambai
+                const arm = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.14, 0.65, 0.14),
+                    new THREE.MeshStandardMaterial({ color: 0xfdba74 })
+                );
+                arm.position.set(isLeft ? 0.35 : -0.35, 1.45, 0);
+                arm.rotation.z = isLeft ? -0.5 : 0.5;
+                group.add(arm);
+
+                // Zona Jemput Hijau Menyala di Jalan
+                const zone = new THREE.Mesh(
+                    new THREE.RingGeometry(0.6, 1.2, 24),
+                    new THREE.MeshBasicMaterial({ color: 0x10b981, side: THREE.DoubleSide })
+                );
+                zone.rotation.x = -Math.PI / 2;
+                zone.position.set(isLeft ? 1.3 : -1.3, 0.05, 0);
+                group.add(zone);
+
+                // Label "STOP!"
+                const badge = createSignSprite("🙋 STOP BANG!", "#10b981", "#ffffff");
+                badge.position.set(0, 2.35, 0);
+                group.add(badge);
+
+                group.position.set(isLeft ? -4.9 : 4.9, 0, zSpawn);
+                scene.add(group);
+                entities.push({
+                    type: 'PASSENGER',
+                    mesh: group,
+                    arm: arm,
+                    lane: laneIdx,
+                    speed: 0,
+                    collected: false
+                });
+                return;
+            }
+
+            // 2. JERIGEN BENSIN BONUS (12%)
+            if (rand < 0.40) {
+                const laneIdx = Math.floor(Math.random() * 3);
+                const group = new THREE.Group();
+
+                const can = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.75, 0.95, 0.5),
+                    new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.3 })
+                );
+                can.position.y = 0.7;
+                can.castShadow = true;
+                group.add(can);
+
+                const badge = createSignSprite("⛽ +BENSIN", "#ef4444", "#ffffff");
+                badge.position.set(0, 1.75, 0);
+                group.add(badge);
+
+                group.position.set(LANES[laneIdx], 0, zSpawn);
+                scene.add(group);
+                entities.push({
+                    type: 'FUEL',
+                    mesh: group,
+                    lane: laneIdx,
+                    speed: 0,
+                    collected: false
+                });
+                return;
+            }
+
+            // 3. RINTANGAN LALU LINTAS HIPERLOKAL (60%)
+            const laneIdx = Math.floor(Math.random() * 3);
+            const obsRoll = Math.random();
+
+            if (obsRoll < 0.32) {
+                // PENGENDARA OJOL (Motor Hijau Hitam Ngebut / Zig-zag)
+                const group = new THREE.Group();
+                const bike = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.55, 0.65, 1.6),
+                    new THREE.MeshStandardMaterial({ color: 0x1e293b })
+                );
+                bike.position.y = 0.55;
+                bike.castShadow = true;
+                group.add(bike);
+
+                // Jaket Hijau Ojol
+                const jacket = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.52, 0.7, 0.55),
+                    new THREE.MeshStandardMaterial({ color: 0x16a34a })
+                );
+                jacket.position.set(0, 1.15, -0.1);
+                group.add(jacket);
+
+                // Helm Hijau Ojol
+                const helmet = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.24, 12, 12),
+                    new THREE.MeshStandardMaterial({ color: 0x22c55e })
+                );
+                helmet.position.set(0, 1.68, -0.05);
+                group.add(helmet);
+
+                group.position.set(LANES[laneIdx], 0, zSpawn);
+                scene.add(group);
+                entities.push({
+                    type: 'OJOL',
+                    mesh: group,
+                    lane: laneIdx,
+                    speed: 14 + state.day * 1.5, // Ojol bergerak maju searah
+                    swervePhase: Math.random() * Math.PI * 2
+                });
+
+            } else if (obsRoll < 0.56) {
+                // GEROBAK PKL (Bakso / Mie Ayam / Sate)
+                const pkl = PKL_TYPES[Math.floor(Math.random() * PKL_TYPES.length)];
+                const group = new THREE.Group();
+
+                const cart = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.55, 1.25, 2.2),
+                    new THREE.MeshStandardMaterial({ color: pkl.color })
+                );
+                cart.position.y = 0.85;
+                cart.castShadow = true;
+                group.add(cart);
+
+                const glassBox = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.45, 0.65, 1.2),
+                    new THREE.MeshStandardMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.75 })
+                );
+                glassBox.position.set(0, 1.75, 0.2);
+                group.add(glassBox);
+
+                const roof = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.75, 0.15, 2.4),
+                    new THREE.MeshStandardMaterial({ color: pkl.roof })
+                );
+                roof.position.y = 2.25;
+                group.add(roof);
+
+                const sign = createSignSprite(pkl.label, "#ffffff", "#0f172a");
+                sign.position.set(0, 2.8, 0);
+                group.add(sign);
+
+                // PKL sering mangkal di jalur pinggir (0 atau 2)
+                const pklLane = Math.random() > 0.5 ? 0 : 2;
+                group.position.set(LANES[pklLane], 0, zSpawn);
+                scene.add(group);
+                entities.push({
+                    type: 'PKL',
+                    name: pkl.label,
+                    mesh: group,
+                    lane: pklLane,
+                    speed: 2.5 // Didorong pelan
+                });
+
+            } else if (obsRoll < 0.78) {
+                // BECAK TRADISIONAL (Kayuh Santai)
+                const group = new THREE.Group();
+                const cabin = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.35, 1.0, 1.2),
+                    new THREE.MeshStandardMaterial({ color: 0x2563eb })
+                );
+                cabin.position.set(0, 0.75, 0.35);
+                cabin.castShadow = true;
+                group.add(cabin);
+
+                const hood = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.4, 0.6, 0.9),
+                    new THREE.MeshStandardMaterial({ color: 0xfacc15 })
+                );
+                hood.position.set(0, 1.45, 0.2);
+                group.add(hood);
+
+                // Pengayuh di belakang
+                const driver = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.45, 0.85, 0.45),
+                    new THREE.MeshStandardMaterial({ color: 0x9a3412 })
+                );
+                driver.position.set(0, 1.15, -0.65);
+                group.add(driver);
+
+                group.position.set(LANES[laneIdx], 0, zSpawn);
+                scene.add(group);
+                entities.push({
+                    type: 'BECAK',
+                    mesh: group,
+                    lane: laneIdx,
+                    speed: 6.5
+                });
+
+            } else {
+                // LUBANG JALANAN (Bikin Bensin Bocor & Penumpang Protes!)
+                const group = new THREE.Group();
+                const hole = new THREE.Mesh(
+                    new THREE.CircleGeometry(1.05, 16),
+                    new THREE.MeshBasicMaterial({ color: 0x090d16 })
+                );
+                hole.rotation.x = -Math.PI / 2;
+                hole.position.y = 0.04;
+                group.add(hole);
+
+                const rim = new THREE.Mesh(
+                    new THREE.RingGeometry(0.95, 1.25, 16),
+                    new THREE.MeshBasicMaterial({ color: 0x78350f })
+                );
+                rim.rotation.x = -Math.PI / 2;
+                rim.position.y = 0.03;
+                group.add(rim);
+
+                group.position.set(LANES[laneIdx], 0, zSpawn);
+                scene.add(group);
+                entities.push({
+                    type: 'POTHOLE',
+                    mesh: group,
+                    lane: laneIdx,
+                    speed: 0,
+                    hit: false
+                });
+            }
+        }
+
+        // --- 8. FLOATING CALLOUTS (Teriakan Penumpang & Ongkos) ---
+        function showFloatingCallout(text, colorClass = 'text-amber-300', offsetX = 0, offsetY = 0) {
+            const container = document.getElementById('callouts-container');
+            const el = document.createElement('div');
+            el.className = `floating-callout font-display font-bold text-base md:text-xl px-3.5 py-1.5 rounded-full bg-slate-900/90 border border-white/20 shadow-lg ${colorClass}`;
+            el.textContent = text;
+            el.style.left = `calc(50% + ${offsetX}px)`;
+            el.style.top = `calc(46% + ${offsetY}px)`;
+            container.appendChild(el);
+            setTimeout(() => el.remove(), 1800);
+        }
+
+        function formatRupiah(num) {
+            return 'Rp ' + num.toLocaleString('id-ID');
+        }
+
+        // --- 9. UPDATE UI HUD ---
+        function updateHUD() {
+            document.getElementById('hud-day').textContent = state.day;
+            document.getElementById('hud-route').textContent = state.routeName;
+            document.getElementById('hud-money').textContent = formatRupiah(state.money);
+            document.getElementById('hud-target').textContent = formatRupiah(state.dailyTarget);
+            
+            const pct = Math.min(100, (state.dailyEarned / state.dailyTarget) * 100);
+            document.getElementById('hud-target-bar').style.width = `${pct}%`;
+
+            document.getElementById('hud-passengers').textContent = `${state.passengers}/${state.maxPassengers}`;
+            document.getElementById('hud-score').textContent = Math.floor(state.score).toLocaleString('id-ID');
+            
+            const fuelPct = Math.max(0, Math.min(100, state.fuel));
+            document.getElementById('hud-fuel-bar').style.width = `${fuelPct}%`;
+            document.getElementById('hud-speed').textContent = `${Math.round(state.currentSpeed * 1.8)} km/j`;
+        }
+
+        // --- 10. GAME FLOW CONTROLS ---
+        function startGame() {
+            sfx.init();
+            state.day = 1;
+            state.money = 0;
+            state.dailyEarned = 0;
+            state.dailyTarget = 35000;
+            state.fuel = 100;
+            state.passengers = 0;
+            state.score = 0;
+            state.currentLane = 1;
+            state.targetX = LANES[1];
+            state.baseSpeed = 28;
+            state.status = 'PLAYING';
+
+            clearEntities();
+            updateAngkotLivery();
+            updateHUD();
+
+            document.getElementById('screen-start').classList.add('hidden');
+            document.getElementById('screen-gameover').classList.add('hidden');
+            document.getElementById('screen-day-complete').classList.add('hidden');
+            document.getElementById('hud-top').classList.remove('hidden');
+            document.getElementById('hud-controls').classList.remove('hidden');
+
+            showFloatingCallout("Tarik Mang! Kejar Setoran!", "text-emerald-400");
+        }
+
+        function clearEntities() {
+            entities.forEach(ent => scene.remove(ent.mesh));
+            entities = [];
+        }
+
+        function completeDay() {
+            state.status = 'DAY_COMPLETE';
+            sfx.playCoin();
+
+            const fuelCost = 12000 + (state.day - 1) * 3000;
+            const netMoney = Math.max(0, state.money - fuelCost);
+            state.money = netMoney;
+
+            document.getElementById('dc-day').textContent = state.day;
+            document.getElementById('dc-gross').textContent = formatRupiah(state.dailyEarned);
+            document.getElementById('dc-fuel-cost').textContent = `- ${formatRupiah(fuelCost)}`;
+            document.getElementById('dc-net').textContent = formatRupiah(netMoney);
+            document.getElementById('dc-next-day').textContent = state.day + 1;
+
+            document.getElementById('screen-day-complete').classList.remove('hidden');
+        }
+
+        function startNextDay() {
+            state.day += 1;
+            state.dailyEarned = 0;
+            state.dailyTarget = 35000 + (state.day - 1) * 15000;
+            state.fuel = 100;
+            state.baseSpeed = Math.min(48, 28 + (state.day - 1) * 3.5);
+            state.status = 'PLAYING';
+
+            clearEntities();
+            updateHUD();
+            document.getElementById('screen-day-complete').classList.add('hidden');
+            showFloatingCallout(`Hari Ke-${state.day}: Jalanan Makin Kacau!`, "text-amber-300");
+        }
+
+        function triggerGameOver(reason, icon = '💥') {
+            state.status = 'GAMEOVER';
+            sfx.playCrash();
+
+            const finalScore = Math.floor(state.score);
+            if (finalScore > state.highScore) {
+                state.highScore = finalScore;
+                localStorage.setItem('angkot_highscore', state.highScore.toString());
+            }
+
+            document.getElementById('go-icon').textContent = icon;
+            document.getElementById('go-reason').textContent = reason;
+            document.getElementById('go-day').textContent = state.day;
+            document.getElementById('go-money').textContent = formatRupiah(state.money);
+            document.getElementById('go-score').textContent = finalScore.toLocaleString('id-ID');
+            document.getElementById('go-highscore').textContent = state.highScore.toLocaleString('id-ID');
+
+            document.getElementById('hud-top').classList.add('hidden');
+            document.getElementById('hud-controls').classList.add('hidden');
+            document.getElementById('screen-gameover').classList.remove('hidden');
+        }
+
+        // --- 11. INPUT HANDLING (Keyboard, Touch, Camera Mouse Drag) ---
+        function moveLane(dir) {
+            if (state.status !== 'PLAYING') return;
+            const next = state.currentLane + dir;
+            if (next >= 0 && next <= 2) {
+                state.currentLane = next;
+                state.targetX = LANES[state.currentLane];
+            }
+        }
+
+        function triggerHorn() {
+            if (state.status !== 'PLAYING') return;
+            sfx.playHorn();
+            showFloatingCallout("TIN! TIN! TELOLET! 📯", "text-amber-300", 0, -30);
+            // Klakson bikin ojol & becak di depan agak minggir / mempercepat laju
+            entities.forEach(ent => {
+                if ((ent.type === 'OJOL' || ent.type === 'BECAK') && ent.mesh.position.z > -35 && ent.mesh.position.z < 2) {
+                    ent.speed += 6;
+                }
+            });
+        }
+
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') moveLane(-1);
+            if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') moveLane(1);
+            if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') state.isBoosting = true;
+            if (e.code === 'Space') {
+                e.preventDefault();
+                triggerHorn();
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') state.isBoosting = false;
+        });
+
+        // Touch / UI Buttons
+        document.getElementById('btn-left').addEventListener('pointerdown', () => moveLane(-1));
+        document.getElementById('btn-right').addEventListener('pointerdown', () => moveLane(1));
+        document.getElementById('btn-horn').addEventListener('pointerdown', () => triggerHorn());
+        
+        const btnBoost = document.getElementById('btn-boost');
+        btnBoost.addEventListener('pointerdown', () => state.isBoosting = true);
+        btnBoost.addEventListener('pointerup', () => state.isBoosting = false);
+        btnBoost.addEventListener('pointerleave', () => state.isBoosting = false);
+
+        // Swipe gesture on canvas
+        let touchStartX = 0;
+        window.addEventListener('touchstart', (e) => {
+            touchStartX = e.touches[0].clientX;
+        }, { passive: true });
+        window.addEventListener('touchend', (e) => {
+            if (state.status !== 'PLAYING') return;
+            const dx = e.changedTouches[0].clientX - touchStartX;
+            if (Math.abs(dx) > 40) {
+                moveLane(dx > 0 ? 1 : -1);
+            }
+        }, { passive: true });
+
+        // Camera Mouse Drag (Mousedown, Mouseup, Mousemove)
+        function setupCameraDrag(canvas) {
+            canvas.addEventListener('mousedown', (e) => {
+                isDraggingCamera = true;
+                prevMouseX = e.clientX;
+                prevMouseY = e.clientY;
+            });
+            window.addEventListener('mouseup', () => {
+                isDraggingCamera = false;
+            });
+            window.addEventListener('mousemove', (e) => {
+                if (!isDraggingCamera) return;
+                const dx = e.clientX - prevMouseX;
+                const dy = e.clientY - prevMouseY;
+                prevMouseX = e.clientX;
+                prevMouseY = e.clientY;
+
+                camAngleOffset = Math.max(-5, Math.min(5, camAngleOffset - dx * 0.02));
+                camHeightOffset = Math.max(-1.5, Math.min(3.5, camHeightOffset + dy * 0.02));
+            });
+        }
+
+        // Livery Selection UI
+        document.querySelectorAll('.livery-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.livery-btn').forEach(b => {
+                    b.classList.remove('ring-2', 'ring-amber-400', 'bg-slate-800');
+                    b.classList.add('bg-slate-800/60');
+                });
+                btn.classList.remove('bg-slate-800/60');
+                btn.classList.add('ring-2', 'ring-amber-400', 'bg-slate-800');
+
+                state.angkotColor = btn.dataset.color;
+                state.angkotStripe = btn.dataset.stripe;
+                state.routeName = btn.dataset.route;
+                updateAngkotLivery();
+            });
+        });
+
+        document.getElementById('btn-start').addEventListener('click', startGame);
+        document.getElementById('btn-next-day').addEventListener('click', startNextDay);
+        document.getElementById('btn-restart').addEventListener('click', startGame);
+        document.getElementById('btn-sound').addEventListener('click', (e) => {
+            sfx.enabled = !sfx.enabled;
+            e.target.textContent = sfx.enabled ? '🔊 ON' : '🔇 OFF';
+        });
+
+        // Window Resize Handler
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // --- 12. MAIN GAME LOOP ---
+        let lastTime = performance.now();
+
+        function animate(now) {
+            requestAnimationFrame(animate);
+            const dt = Math.min((now - lastTime) / 1000, 0.05);
+            lastTime = now;
+
+            if (state.status === 'PLAYING') {
+                updateGameplay(dt, now);
+            } else {
+                // Idle camera sway on Menu
+                camera.position.x = Math.sin(now * 0.0008) * 2.2;
+                camera.position.y = 5.8;
+                camera.lookAt(0, 1.2, -6);
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        function updateGameplay(dt, now) {
+            // 1. Kecepatan & Konsumsi Bensin
+            const speedMult = state.isBoosting ? 1.48 : 1.0;
+            state.currentSpeed = state.baseSpeed * speedMult;
+
+            const fuelDrain = (state.isBoosting ? 4.8 : 2.6) * dt;
+            state.fuel -= fuelDrain;
+            if (state.fuel <= 0) {
+                state.fuel = 0;
+                updateHUD();
+                triggerGameOver("Kehabisan bensin di tengah jalan!", "⛽");
+                return;
+            }
+
+            // Skor bertambah sesuai jarak tempuh
+            state.score += state.currentSpeed * dt * 2.5;
+
+            // 2. Pergerakan Smooth Angkot Antar Jalur & Efek Miring (Body Roll)
+            const prevX = angkotGroup.position.x;
+            angkotGroup.position.x += (state.targetX - angkotGroup.position.x) * Math.min(1, dt * 12);
+            const dx = angkotGroup.position.x - prevX;
+            angkotGroup.rotation.z = -dx * 0.45;
+            angkotGroup.rotation.y = -dx * 0.25;
+
+            // Putar Roda Angkot
+            wheels.forEach(w => {
+                w.rotation.x += state.currentSpeed * dt * 1.4;
+            });
+
+            // 3. Animasi Jalan & Ruko Bergulir
+            const roadDelta = state.currentSpeed * dt;
+            roadLines.forEach(line => {
+                line.position.z += roadDelta;
+                if (line.position.z > 18) line.position.z -= 192;
+            });
+            buildings.forEach(b => {
+                b.position.z += roadDelta;
+                if (b.position.z > 20) b.position.z -= 182;
+            });
+
+            // 4. Penumpang Turun Otomatis & Bayar Ongkos
+            if (state.passengers > 0) {
+                dropoffTimer += dt;
+                if (dropoffTimer >= 4.2) {
+                    dropoffTimer = 0;
+                    state.passengers -= 1;
+                    const fare = 5000;
+                    state.money += fare;
+                    state.dailyEarned += fare;
+                    state.score += 150;
+                    sfx.playCoin();
+
+                    const dest = DESTINATIONS[Math.floor(Math.random() * DESTINATIONS.length)];
+                    showFloatingCallout(`"${dest}" +Rp 5.000`, "text-emerald-400", -40, -10);
+
+                    if (state.dailyEarned >= state.dailyTarget) {
+                        updateHUD();
+                        completeDay();
+                        return;
+                    }
+                }
+            }
+
+            // 5. Spawn Rintangan & Penumpang Secara Acak
+            spawnTimer -= dt;
+            const spawnInterval = Math.max(0.55, 1.35 - (state.day - 1) * 0.12);
+            if (spawnTimer <= 0) {
+                spawnEntity();
+                spawnTimer = spawnInterval;
+            }
+
+            // 6. Update Entitas & Deteksi Tabrakan
+            const playerX = angkotGroup.position.x;
+            const playerZ = angkotGroup.position.z;
+
+            for (let i = entities.length - 1; i >= 0; i--) {
+                const ent = entities[i];
+                const relSpeed = state.currentSpeed - ent.speed;
+                ent.mesh.position.z += relSpeed * dt;
+
+                // Animasi khusus entitas
+                if (ent.type === 'PASSENGER' && ent.arm) {
+                    ent.arm.rotation.z = Math.sin(now * 0.015) * 0.5;
+                }
+                if (ent.type === 'FUEL') {
+                    ent.mesh.rotation.y += dt * 2.5;
+                }
+                if (ent.type === 'OJOL') {
+                    // Ojol khas suka zig-zag tipis
+                    ent.mesh.position.x = LANES[ent.lane] + Math.sin(now * 0.005 + ent.swervePhase) * 0.45;
+                }
+
+                const ez = ent.mesh.position.z;
+                const ex = ent.mesh.position.x;
+
+                // Cek Interaksi Jarak Dekat dengan Angkot
+                if (Math.abs(ez - playerZ) < 2.2) {
+                    if (ent.type === 'PASSENGER' && !ent.collected) {
+                        // Jemput jika berada di jalur pinggir yang sesuai
+                        if (state.currentLane === ent.lane) {
+                            ent.collected = true;
+                            if (state.passengers < state.maxPassengers) {
+                                state.passengers += 1;
+                                state.score += 100;
+                                sfx.playCoin();
+                                const shout = DESTINATIONS[Math.floor(Math.random() * DESTINATIONS.length)];
+                                showFloatingCallout(`🙋 "${shout}"`, "text-sky-300", 30, -25);
+                            } else {
+                                showFloatingCallout("Penuh Bang! Cari turun dulu!", "text-amber-300");
+                            }
+                            scene.remove(ent.mesh);
+                            entities.splice(i, 1);
+                            continue;
+                        }
+                    } else if (ent.type === 'FUEL' && !ent.collected) {
+                        if (Math.abs(ex - playerX) < 1.35) {
+                            ent.collected = true;
+                            state.fuel = Math.min(100, state.fuel + 32);
+                            state.score += 80;
+                            sfx.playFuel();
+                            showFloatingCallout("⛽ +32% BENSIN!", "text-rose-400", 0, -20);
+                            scene.remove(ent.mesh);
+                            entities.splice(i, 1);
+                            continue;
+                        }
+                    } else if (ent.type === 'POTHOLE' && !ent.hit) {
+                        if (Math.abs(ex - playerX) < 1.25) {
+                            ent.hit = true;
+                            state.fuel = Math.max(0, state.fuel - 10);
+                            state.shakeTime = 0.35;
+                            sfx.playBump();
+                            showFloatingCallout("💥 JEGLEK! Awas Lubang!", "text-orange-400", 0, -15);
+                        }
+                    } else if (ent.type === 'OJOL' || ent.type === 'PKL' || ent.type === 'BECAK') {
+                        if (Math.abs(ex - playerX) < 1.25) {
+                            const msg = ent.type === 'OJOL'
+                                ? "Waduh! Nyenggol Abang Ojol yang lagi ngebut!"
+                                : ent.type === 'PKL'
+                                ? `Brakkk! Nabrak Gerobak ${ent.name}!`
+                                : "Aduh! Nyerempet Becak di depan!";
+                            triggerGameOver(msg, "💥");
+                            return;
+                        }
+                    }
+                }
+
+                // Hapus entitas yang sudah lewat di belakang kamera
+                if (ez > 18) {
+                    scene.remove(ent.mesh);
+                    entities.splice(i, 1);
+                }
+            }
+
+            // 7. Update Posisi Kamera (Mengikuti Angkot + Drag Offset + Efek Getar)
+            let shakeX = 0, shakeY = 0;
+            if (state.shakeTime > 0) {
+                state.shakeTime -= dt;
+                shakeX = (Math.random() - 0.5) * 0.45;
+                shakeY = (Math.random() - 0.5) * 0.45;
+            }
+
+            const desiredCamX = playerX * 0.55 + camAngleOffset + shakeX;
+            const desiredCamY = 6.2 + camHeightOffset + shakeY;
+            camera.position.x += (desiredCamX - camera.position.x) * dt * 8;
+            camera.position.y += (desiredCamY - camera.position.y) * dt * 8;
+            camera.lookAt(playerX * 0.35, 1.2, -8);
+
+            updateHUD();
+        }
+
+        // --- 13. INISIALISASI SAAT HALAMAN SELESAI DIMUAT ---
+        window.onload = function () {
+            initThree();
+            animate(performance.now());
+        };
+    </script>
+</body>
+</html>
